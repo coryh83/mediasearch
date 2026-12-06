@@ -7,6 +7,7 @@ so we always know where the files land: <slskd downloads folder>/<folder name>.
 import asyncio
 import hashlib
 import re
+import time
 import uuid
 from collections import OrderedDict
 from urllib.parse import quote
@@ -20,6 +21,15 @@ AUDIO_EXTENSIONS = {".m4b", ".mp3", ".m4a", ".flac", ".ogg", ".opus", ".wav"}
 SEARCH_SECONDS = 8        # slskd ends the search this long after the last response arrives
 SEARCH_MAX_WAIT = 25      # never hold up the search page longer than this
 MAX_RESULTS = 60          # folders shown per search
+
+# The Soulseek server stops answering a client that searches too often, so repeat searches
+# reuse recent results and new searches are spaced out.
+CACHE_SECONDS = 600         # reuse results of the same search for 10 minutes
+EMPTY_CACHE_SECONDS = 60    # a search that found nothing is retried sooner
+MIN_GAP_SECONDS = 5         # at least this long between searches sent to Soulseek
+_CACHE: dict[tuple[str, str], tuple[float, list[dict]]] = {}
+_search_lock = asyncio.Lock()
+_last_search = 0.0
 
 # Search results are referred to by a short key, like torrent results in search.py.
 _GROUPS: "OrderedDict[str, dict]" = OrderedDict()
@@ -82,6 +92,30 @@ async def search(cfg: dict, q: str) -> tuple[list[dict], list[str]]:
     """Search Soulseek. Returns (results, errors) in the same shape search.py uses for torrents."""
     if not enabled(cfg):
         return [], []
+    key = (cfg["url"], " ".join(q.lower().split()))
+    cached = _CACHE.get(key)
+    if cached:
+        age = time.monotonic() - cached[0]
+        if age < (CACHE_SECONDS if cached[1] else EMPTY_CACHE_SECONDS):
+            for r in cached[1]:  # make sure their download keys still work
+                _GROUPS[r["key"]] = r["_group"]
+            return cached[1], []
+
+    global _last_search
+    async with _search_lock:  # one Soulseek search at a time, spaced out
+        wait = MIN_GAP_SECONDS - (time.monotonic() - _last_search)
+        if wait > 0:
+            await asyncio.sleep(wait)
+        _last_search = time.monotonic()
+        results, errors = await _search_now(cfg, q)
+    if not errors:
+        _CACHE[key] = (time.monotonic(), results)
+        for old in [k for k, (t, _) in _CACHE.items() if time.monotonic() - t > CACHE_SECONDS]:
+            del _CACHE[old]
+    return results, errors
+
+
+async def _search_now(cfg: dict, q: str) -> tuple[list[dict], list[str]]:
     search_id = str(uuid.uuid4())
     try:
         await _request(cfg, "POST", "/searches", json={
@@ -142,12 +176,13 @@ def _result(resp: dict, directory: str, files: list[dict]) -> dict:
     bitrates = sorted({f["bitRate"] for f in files if f.get("bitRate")})
     name = folder_name(directory)
 
-    key = _remember({
+    group = {
         "username": username,
         "directory": directory,
         "name": name,
         "files": [{"filename": f["filename"], "size": int(f.get("size") or 0)} for f in files],
-    })
+    }
+    key = _remember(group)
     free = bool(resp.get("hasFreeUploadSlot"))
     queue = int(resp.get("queueLength") or 0)
     speed = int(resp.get("uploadSpeed") or 0)
@@ -173,7 +208,7 @@ def _result(resp: dict, directory: str, files: list[dict]) -> dict:
             ("Queue", str(queue)),
             ("Remote folder", directory),
         ],
-        "_free": free, "_queue": queue, "_speed": speed,
+        "_free": free, "_queue": queue, "_speed": speed, "_group": group,
     }
 
 
