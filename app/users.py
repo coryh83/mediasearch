@@ -15,7 +15,7 @@ SECRET_PATH: Path = config.DATA_DIR / "secret.key"
 USERNAME_RE = re.compile(r"^[a-z0-9_.-]{2,32}$")
 MIN_PASSWORD = 8
 MAX_FAILURES = 5
-LOCK_SECONDS = 15 * 60
+LOCK_SECONDS = 5 * 60
 
 _failures: dict[str, list[float]] = {}
 
@@ -144,6 +144,22 @@ def record_owner(torrent_hash: str, username: str) -> None:
     owners = _read_json(OWNERS_PATH)
     owners[torrent_hash.lower()] = username
     _write_private(OWNERS_PATH, json.dumps(owners, indent=2))
+
+
+AUTHORS_PATH: Path = config.DATA_DIR / "authors.json"
+
+
+def record_author(download_id: str, author: str) -> None:
+    """The author shown on the search result, kept so "Save to library" can use the right folder."""
+    if not download_id or not author:
+        return
+    authors = _read_json(AUTHORS_PATH)
+    authors[download_id.lower()] = author
+    _write_private(AUTHORS_PATH, json.dumps(authors, indent=2))
+
+
+def author_of(download_id: str) -> str:
+    return _read_json(AUTHORS_PATH).get((download_id or "").lower(), "")
 
 
 def owner_of(torrent_hash: str) -> str:

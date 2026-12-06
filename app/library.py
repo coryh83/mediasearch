@@ -62,56 +62,83 @@ def _book_files(folder: Path) -> list[Path]:
     )
 
 
-def save_to_complete(complete_dir: str, name: str) -> list[Path]:
-    """Leave the book file(s) of a finished download directly in the complete folder, with no subfolders.
+# ---------- saving finished downloads into the book library ----------
 
-    - A single-file download is already there, so nothing moves.
-    - A folder download has its book files moved up into the complete folder root.
-    Every destination is checked first, so nothing is moved if any name would overwrite another file.
-    Covers and other non-book files stay in their folder.
+_BAD_CHARS = re.compile(r'[\x00-\x1f"<>|:*?\\/]')
+
+
+def _segment(text: str, fallback: str) -> str:
+    """A string made safe to use as one folder name."""
+    clean = re.sub(r"\s+", " ", _BAD_CHARS.sub(" ", text)).strip(" .")[:150].strip(" .")
+    return clean or fallback
+
+
+def clean_title(name: str, author: str) -> str:
+    """'Dune - Frank Herbert [M4B 64kbps] (Unabridged)' -> 'Dune'. Falls back to the name as given."""
+    text = re.sub(r"\[[^\]]*\]|\([^)]*\)|\{[^}]*\}", " ", name)
+    text = re.sub(r"\.(m4b|mp3|m4a|flac|epub|pdf|mobi|azw3?)$", "", text, flags=re.IGNORECASE)
+    text = text.replace("_", " ")
+    if " " not in text.strip() and text.count(".") >= 2:  # "The.Martian.2014" style names
+        text = text.replace(".", " ")
+    if author:
+        text = re.sub(rf"\s+by\s+{re.escape(author)}.*$", "", text, flags=re.IGNORECASE)
+        parts = [p for p in re.split(r"\s+-\s+", text) if p.strip().lower() != author.lower()]
+        text = " - ".join(parts)
+    text = re.sub(r"\s+", " ", text).strip(" -.,")
+    return text or name
+
+
+def save_to_library(complete_dir: str, library_dir: str, name: str, author: str = "") -> tuple[list[Path], Path]:
+    """Move the book file(s) of a finished download into <library>/<Author>/<Title>/.
+
+    Parts of a multi-part book all go into the one title folder. Nothing is moved if any file would
+    overwrite another. Covers and other non-book files are left in the complete folder.
+    Returns (moved files, title folder).
     """
-    root = Path(complete_dir)
-    src = root / _safe_name(name)
+    src = Path(complete_dir) / _safe_name(name)
     if not src.exists():
         raise FileNotFoundError(f"not found in the complete folder: {src}")
+    if not Path(library_dir).is_dir():
+        raise FileNotFoundError(f"the library folder does not exist: {library_dir}")
+
+    author = author or guess_author(name)
+    title_dir = Path(library_dir) / _segment(author, "Unknown Author") / _segment(clean_title(name, author), name)
 
     if src.is_file():
         if src.suffix.lower() not in BOOK_EXTENSIONS:
             raise RuntimeError(f"not a book file: {src.name}")
-        return [src]
-
-    files = _book_files(src)
+        files = [src]
+    else:
+        files = _book_files(src)
     if not files:
-        raise RuntimeError("no book files found in that folder")
+        raise RuntimeError("no book files found in that download")
 
-    # Books with the same file name in different subfolders (e.g. "Part 1.m4b" in each book's folder)
-    # get the folder path in front of the name, so "Book 1 - Part 1.m4b" is kept, not overwritten.
+    # Repeated file names get their subfolder names in front.
     counts: dict[str, int] = {}
     for f in files:
         counts[f.name.lower()] = counts.get(f.name.lower(), 0) + 1
-
-    plan = []
-    seen = set()
+    plan, seen = [], set()
     for f in files:
-        name = f.name
+        new_name = f.name
         if counts[f.name.lower()] > 1:
-            parts = list(f.relative_to(src).parts[:-1])
-            name = " - ".join(parts + [f.name])
-        dst = root / name
+            new_name = " - ".join(list(f.relative_to(src).parts[:-1]) + [f.name])
+        dst = title_dir / new_name
         if dst.exists() or dst in seen:
             raise RuntimeError(f"would overwrite: {dst}")
         seen.add(dst)
         plan.append((f, dst))
 
+    title_dir.mkdir(parents=True, exist_ok=True)
     moved = []
     for src_file, dst in plan:
         shutil.move(str(src_file), str(dst))
         moved.append(dst)
 
-    # Remove the folders the books came from, but only if they are now empty.
-    for d in sorted((p for p in src.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
-        if not any(d.iterdir()):
-            d.rmdir()
-    if src.exists() and not any(src.iterdir()):
-        src.rmdir()
-    return moved
+    # Remove the download's folders if moving the books left them empty.
+    if src.is_dir():
+        for d in sorted((p for p in src.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+            if not any(d.iterdir()):
+                d.rmdir()
+        if not any(src.iterdir()):
+            src.rmdir()
+    return moved, title_dir
