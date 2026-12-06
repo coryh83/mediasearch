@@ -15,7 +15,7 @@ SECRET_PATH: Path = config.DATA_DIR / "secret.key"
 USERNAME_RE = re.compile(r"^[a-z0-9_.-]{2,32}$")
 MIN_PASSWORD = 8
 MAX_FAILURES = 5
-LOCK_SECONDS = 15 * 60
+LOCK_SECONDS = 5 * 60
 
 _failures: dict[str, list[float]] = {}
 

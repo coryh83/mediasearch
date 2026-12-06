@@ -110,7 +110,7 @@ async def login_page(request: Request, next: str = "/"):
 async def login(request: Request, username: str = Form(""), password: str = Form(""), next: str = Form("/")):
     if not users.check_login(username, password):
         return _render(request, "login.html", None, next=next,
-                       error="Wrong username or password, or too many tries. Wait 15 minutes and try again.")
+                       error="Wrong username or password, or too many tries. Wait 5 minutes and try again.")
     target = next if next.startswith("/") and not next.startswith("//") else "/"
     response = RedirectResponse(target, status_code=303)
     response.set_cookie(auth.COOKIE, auth.make_token(username.strip().lower()),
