@@ -98,6 +98,8 @@ def save_to_library(complete_dir: str, library_dir: str, name: str, author: str 
     src = Path(complete_dir) / _safe_name(name)
     if not src.exists():
         raise FileNotFoundError(f"not found in the complete folder: {src}")
+    if not library_dir or not Path(library_dir).is_absolute():
+        raise RuntimeError("set the book library folder on the Config page (a full path such as /media/books)")
     if not Path(library_dir).is_dir():
         raise FileNotFoundError(f"the library folder does not exist: {library_dir}")
 

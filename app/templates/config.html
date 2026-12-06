@@ -38,13 +38,13 @@
   <h3>Download client: Transmission</h3>
   <div class="row"><label>URL <input type="url" name="transmission_url" value="{{ cfg.transmission.url }}" size="50"></label></div>
   <div class="row"><label>Username <input type="text" name="transmission_username" value="{{ cfg.transmission.username }}"></label></div>
-  <div class="row"><label>Password <input type="password" name="transmission_password" value="" placeholder="{% if has_password %}saved — leave blank to keep{% endif %}"></label></div>
+  <div class="row"><label>Password <input type="password" name="transmission_password" value="{{ typed_password }}" placeholder="{% if has_password %}saved — leave blank to keep{% endif %}"></label></div>
   <div class="row"><button type="submit" formaction="/config/test" name="test_row" value="transmission">Test Transmission</button></div>
 
   <h3>Soulseek: slskd (optional)</h3>
   <p>Leave blank to search torrents only. slskd's downloads folder must be the same folder as the complete folder above.</p>
   <div class="row"><label>URL <input type="url" name="soulseek_url" value="{{ cfg.soulseek.url }}" placeholder="http://slskd:5030" size="50"></label></div>
-  <div class="row"><label>API key <input type="password" name="soulseek_api_key" value="" placeholder="{% if has_api_key %}saved — leave blank to keep{% endif %}" size="50"></label></div>
+  <div class="row"><label>API key <input type="password" name="soulseek_api_key" value="{{ typed_api_key }}" placeholder="{% if has_api_key %}saved — leave blank to keep{% endif %}" size="50"></label></div>
   <div class="row"><button type="submit" formaction="/config/test" name="test_row" value="soulseek">Test slskd</button></div>
 
   <p><button type="submit">Save</button></p>
