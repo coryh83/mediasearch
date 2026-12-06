@@ -62,13 +62,16 @@ def _merged_soulseek(current: dict, url: str, api_key: str) -> dict:
 
 
 def _render_config(request: Request, user: dict, tx: dict, slsk: dict, folders: dict, rows: list[dict],
-                   msg: str = "", msg_ok: bool = True, saved: str = ""):
+                   msg: str = "", msg_ok: bool = True, saved: str = "",
+                   typed_password: str = "", typed_api_key: str = ""):
     return _render(request, "config.html", user, **{
         "cfg": {"transmission": tx, "soulseek": {"url": slsk.get("url", "")}},
         "folders": folders, "rows": rows, "saved": saved,
         "msg": msg, "msg_ok": msg_ok,
         "has_password": bool(tx.get("password")),  # never send the stored password to the browser
         "has_api_key": bool(slsk.get("api_key")),  # same for the slskd API key
+        # After a Test click, put back what was just typed so Save does not drop it.
+        "typed_password": typed_password, "typed_api_key": typed_api_key,
     })
 
 
@@ -431,4 +434,5 @@ async def test_connection(
         msg, ok = f"Failed: {exc}", False
     if not rows:
         rows = [{"name": "", "url": ""}]
-    return _render_config(request, user, tx, slsk, folders, rows, msg=msg, msg_ok=ok)
+    return _render_config(request, user, tx, slsk, folders, rows, msg=msg, msg_ok=ok,
+                          typed_password=transmission_password, typed_api_key=soulseek_api_key)

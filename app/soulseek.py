@@ -87,14 +87,25 @@ async def search(cfg: dict, q: str) -> tuple[list[dict], list[str]]:
         await _request(cfg, "POST", "/searches", json={
             "id": search_id, "searchText": q, "searchTimeout": SEARCH_SECONDS,
         })
-        waited = 0.0
-        while waited < SEARCH_MAX_WAIT:
+        info: dict = {}
+        for _ in range(SEARCH_MAX_WAIT):
             await asyncio.sleep(1)
-            waited += 1
-            state = (await _request(cfg, "GET", f"/searches/{search_id}")).json().get("state", "")
-            if "Completed" in state:
+            info = (await _request(cfg, "GET", f"/searches/{search_id}")).json()
+            if "Completed" in info.get("state", ""):
                 break
-        responses = (await _request(cfg, "GET", f"/searches/{search_id}/responses")).json()
+        else:
+            # Still running: stop it so slskd stores what it has so far.
+            await _request(cfg, "PUT", f"/searches/{search_id}")
+        # slskd marks a search Completed slightly before it stores the responses, so wait for them.
+        responses = []
+        for _ in range(20):
+            responses = (await _request(cfg, "GET", f"/searches/{search_id}/responses")).json()
+            if responses:
+                break
+            info = (await _request(cfg, "GET", f"/searches/{search_id}")).json()
+            if "Completed" in info.get("state", "") and not info.get("responseCount"):
+                break  # finished with nothing found
+            await asyncio.sleep(0.5)
     except Exception as exc:
         return [], [f"Soulseek: {exc}"]
     finally:
