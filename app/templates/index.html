@@ -46,7 +46,7 @@
 </form>
 
 {% if finished %}
-<p class="msg">{{ finished|length }} download{{ 's' if finished|length != 1 }} finished. <a href="/downloads" style="color:inherit; font-weight:600">Save {{ 'them' if finished|length != 1 else 'it' }} to the complete folder</a></p>
+<p class="msg">{{ finished|length }} download{{ 's' if finished|length != 1 }} finished. <a href="/downloads" style="color:inherit; font-weight:600">Save {{ 'them' if finished|length != 1 else 'it' }} to your library</a></p>
 {% endif %}
 {% if msg %}<p class="{{ 'err' if msg.startswith('Failed') else 'msg' }}">{{ msg }}</p>{% endif %}
 {% for e in errors %}<p class="err">{{ e }}</p>{% endfor %}
@@ -65,16 +65,17 @@
   {% for r in results %}
   <div class="card" data-key="{{ r.key }}" tabindex="0">
     <div class="title" title="{{ r.title }}">{{ r.title }}</div>
-    <div class="meta">{{ r.size_human }} · {{ r.seeders }} seeds · {{ r.indexer }}</div>
+    <div class="meta">{{ r.size_human }} · {% if r.source == 'soulseek' %}{{ r.availability }}{% else %}{{ r.seeders }} seeds{% endif %} · {{ r.indexer }}</div>
     <div class="more" hidden>
       <dl class="facts">
         {% if r.author %}<dt>Author</dt><dd>{{ r.author }}</dd>{% endif %}
         {% if r.quality %}<dt>Audio</dt><dd>{{ r.quality }}</dd>{% endif %}
         {% if r.formats %}<dt>Format</dt><dd>{{ r.formats|join(', ') }}</dd>{% endif %}
         <dt>Size</dt><dd>{{ r.size_human }}</dd>
-        <dt>Seeds</dt><dd>{{ r.seeders }}</dd>
+        {% if r.source == 'soulseek' %}<dt>Availability</dt><dd>{{ r.availability }}</dd>
+        {% else %}<dt>Seeds</dt><dd>{{ r.seeders }}</dd>{% endif %}
         {% for label, value in r.info %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}
-        <dt>Indexer</dt><dd>{{ r.indexer }}</dd>
+        <dt>{{ 'Source' if r.source == 'soulseek' else 'Indexer' }}</dt><dd>{{ r.indexer }}</dd>
       </dl>
       {% if r.description %}<p class="desc">{{ r.description }}</p>{% endif %}
       <div class="files" data-url="/details/{{ r.key }}"><p class="meta">Loading file list…</p></div>
@@ -83,6 +84,7 @@
       <input type="hidden" name="q" value="{{ q }}">
       <input type="hidden" name="link" value="{{ r.link }}">
       <input type="hidden" name="kind" value="{{ kind }}">
+      <input type="hidden" name="author" value="{{ r.author }}">
       <button type="submit" style="width:100%">Download</button>
     </form>
   </div>

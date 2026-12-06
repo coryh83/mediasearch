@@ -12,6 +12,7 @@ services:
       - /media/downloads:/media/downloads   # Transmission's incomplete/ and complete/ folders
       - /media/audiobooks:/media/audiobooks
       - /media/ebooks:/media/ebooks
+      - /media/books:/media/books           # book library: Save to library moves books here
     restart: unless-stopped
 
 volumes:

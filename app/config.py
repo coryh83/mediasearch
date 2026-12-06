@@ -10,9 +10,12 @@ def default_config() -> dict:
     return {
         "indexers": [],  # [{"name": "...", "url": "http://jackett:9117/api/v2.0/indexers/x/results/torznab/?apikey=..."}]
         "transmission": {"url": "http://transmission:9091", "username": "", "password": ""},
+        # Optional. slskd (Soulseek client) URL and API key. Leave blank to search torrents only.
+        "soulseek": {"url": "", "api_key": ""},
         # Folder path as seen from INSIDE this app's container (see the volume mounts in docker-compose.yml).
-        # Finished books are saved here, flat, for Calibre to pick up.
-        "folders": {"complete": "/media/downloads/complete"},
+        # complete: where finished downloads land. slskd's downloads folder must be this same folder.
+        # library: where "Save to library" moves books, as <Author>/<Title>/.
+        "folders": {"complete": "/media/downloads/complete", "library": "/media/books"},
     }
 
 
@@ -22,12 +25,13 @@ def load() -> dict:
         saved = json.loads(CONFIG_PATH.read_text())
         cfg.update(saved)
         cfg["folders"] = {**default_config()["folders"], **saved.get("folders", {})}
+        cfg["soulseek"] = {**default_config()["soulseek"], **saved.get("soulseek", {})}
     return cfg
 
 
 def save(cfg: dict) -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    # Holds the Transmission password and Jackett API keys: owner-only read/write.
+    # Holds the Transmission password and Jackett/slskd API keys: owner-only read/write.
     fd = os.open(CONFIG_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(json.dumps(cfg, indent=2))

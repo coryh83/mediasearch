@@ -1,3 +1,4 @@
+import asyncio
 import os
 from pathlib import Path
 from urllib.parse import quote
@@ -7,7 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import auth, config, library, search, transmission, users
+from app import auth, config, library, search, soulseek, transmission, users
 from app.auth import Forbidden, LoginRequired, block_cross_site_posts, require_admin, require_user
 
 BASE = Path(__file__).parent
@@ -47,16 +48,27 @@ def _merged_transmission(current: dict, url: str, username: str, password: str) 
     }
 
 
-def _folders(complete: str) -> dict:
-    return {"complete": complete.strip()}
+def _folders(complete: str, library_dir: str) -> dict:
+    return {"complete": complete.strip(), "library": library_dir.strip()}
 
 
-def _render_config(request: Request, user: dict, tx: dict, folders: dict, rows: list[dict],
+def _save_message(moved: list, title_dir) -> str:
+    return f"Saved {len(moved)} book file{'s' if len(moved) != 1 else ''} to {title_dir}"
+
+
+def _merged_soulseek(current: dict, url: str, api_key: str) -> dict:
+    # A blank API key field means "keep the saved one".
+    return {"url": url.strip(), "api_key": api_key.strip() or current["soulseek"].get("api_key", "")}
+
+
+def _render_config(request: Request, user: dict, tx: dict, slsk: dict, folders: dict, rows: list[dict],
                    msg: str = "", msg_ok: bool = True, saved: str = ""):
     return _render(request, "config.html", user, **{
-        "cfg": {"transmission": tx}, "folders": folders, "rows": rows, "saved": saved,
+        "cfg": {"transmission": tx, "soulseek": {"url": slsk.get("url", "")}},
+        "folders": folders, "rows": rows, "saved": saved,
         "msg": msg, "msg_ok": msg_ok,
         "has_password": bool(tx.get("password")),  # never send the stored password to the browser
+        "has_api_key": bool(slsk.get("api_key")),  # same for the slskd API key
     })
 
 
@@ -65,16 +77,26 @@ def _visible(user: dict, torrent: dict) -> bool:
     return user["admin"] or users.owner_of(torrent.get("hash", "")) == user["username"]
 
 
+async def _all_downloads(cfg: dict, timeout: float = 20) -> tuple[list[dict], list[str]]:
+    """Transmission torrents plus slskd folders, each part skipped if not set up. Returns (items, errors)."""
+    items, errors = [], []
+    if cfg["transmission"].get("url"):
+        try:
+            items += await transmission.list_torrents(cfg["transmission"], timeout=timeout)
+        except Exception as exc:
+            errors.append(f"Could not reach Transmission: {exc}")
+    if soulseek.enabled(cfg["soulseek"]):
+        try:
+            items += await soulseek.list_downloads(cfg["soulseek"], timeout=timeout)
+        except Exception as exc:
+            errors.append(f"Could not reach slskd: {exc}")
+    return items, errors
+
+
 async def _finished_downloads(user: dict) -> list[dict]:
-    """Finished torrents waiting for a decision. Returns [] if Transmission is unreachable."""
-    tx = config.load()["transmission"]
-    if not tx.get("url"):
-        return []
-    try:
-        torrents = await transmission.list_torrents(tx, timeout=5)
-    except Exception:
-        return []
-    return [t for t in torrents if t["done"] and _visible(user, t)]
+    """Finished downloads waiting for a decision. Unreachable clients are skipped."""
+    items, _ = await _all_downloads(config.load(), timeout=5)
+    return [t for t in items if t["done"] and _visible(user, t)]
 
 
 # ---------- login, logout, account ----------
@@ -177,7 +199,16 @@ async def index(request: Request, user: dict = Depends(require_user), q: str = "
         kind = "all"
     results, errors = [], []
     if q.strip():
-        results, errors = await search.search_all(config.load()["indexers"], q.strip())
+        cfg = config.load()
+        if not cfg["indexers"] and not soulseek.enabled(cfg["soulseek"]):
+            errors = ["No indexers configured. Add some on the Config page."]
+        else:
+            # Torrent indexers and Soulseek are searched at the same time. Torrents are listed first.
+            (torrents, t_err), (slsk, s_err) = await asyncio.gather(
+                search.search_all(cfg["indexers"], q.strip()) if cfg["indexers"] else _nothing(),
+                soulseek.search(cfg["soulseek"], q.strip()),
+            )
+            results, errors = torrents + slsk, t_err + s_err
         if kind != "all":
             results = [r for r in results if r["kind"] == kind]
     return _render(request, "index.html", user, **{
@@ -186,9 +217,15 @@ async def index(request: Request, user: dict = Depends(require_user), q: str = "
     })
 
 
+async def _nothing():
+    return [], []
+
+
 @app.get("/details/{key}")
 async def torrent_details(request: Request, key: str, user: dict = Depends(require_user)):
     """File list for one search result, loaded when its tile is opened. Only keys from a search are accepted."""
+    if soulseek.group_for(key) is not None:
+        return _render(request, "files.html", user, info=soulseek.file_list(key), error="")
     if search.link_for(key) is None:
         raise HTTPException(status_code=404, detail="Search again to see this result.")
     error, info = "", {"files": [], "total": 0, "types": "", "note": ""}
@@ -201,11 +238,18 @@ async def torrent_details(request: Request, key: str, user: dict = Depends(requi
 
 @app.post("/download")
 async def download(user: dict = Depends(require_user), q: str = Form(""), link: str = Form(...),
-                   kind: str = Form("all")):
+                   kind: str = Form("all"), author: str = Form("")):
     try:
-        torrent_hash = await transmission.add_torrent(config.load()["transmission"], link)
-        users.record_owner(torrent_hash, user["username"])
-        msg = "Sent to Transmission"
+        if link.startswith("slsk:"):
+            batch_id = await soulseek.download(config.load()["soulseek"], link[len("slsk:"):])
+            users.record_owner(batch_id, user["username"])
+            users.record_author(batch_id, author.strip()[:150])
+            msg = "Sent to Soulseek"
+        else:
+            torrent_hash = await transmission.add_torrent(config.load()["transmission"], link)
+            users.record_owner(torrent_hash, user["username"])
+            users.record_author(torrent_hash, author.strip()[:150])
+            msg = "Sent to Transmission"
     except Exception as exc:
         msg = f"Failed: {exc}"
     return RedirectResponse(f"/?q={quote(q)}&kind={quote(kind)}&msg={quote(msg)}", status_code=303)
@@ -216,13 +260,11 @@ async def download(user: dict = Depends(require_user), q: str = Form(""), link: 
 @app.get("/downloads")
 async def downloads_page(request: Request, user: dict = Depends(require_user), msg: str = "", ok: str = "1"):
     cfg = config.load()
-    torrents, error = [], ""
-    try:
-        torrents = [t for t in await transmission.list_torrents(cfg["transmission"]) if _visible(user, t)]
-    except Exception as exc:
-        error = f"Could not reach Transmission: {exc}"
+    items, errors = await _all_downloads(cfg)
+    torrents = [t for t in items if _visible(user, t)]
+    torrents.sort(key=lambda t: (t["done"], t["name"].lower()))
     return _render(request, "downloads.html", user, **{
-        "torrents": torrents, "error": error, "msg": msg, "msg_ok": ok != "0",
+        "torrents": torrents, "error": " ".join(errors), "msg": msg, "msg_ok": ok != "0",
         "folders": cfg["folders"],
     })
 
@@ -230,11 +272,15 @@ async def downloads_page(request: Request, user: dict = Depends(require_user), m
 @app.post("/downloads/save")
 async def save_download(
     user: dict = Depends(require_user),
-    torrent_id: int = Form(..., alias="id"),
+    torrent_id: str = Form(..., alias="id"),
+    source: str = Form("transmission"),
 ):
     cfg = config.load()
     complete = cfg["folders"]["complete"]
+    if source == "soulseek":
+        return await _save_soulseek(cfg, user, torrent_id)
     try:
+        torrent_id = int(torrent_id)
         torrents = await transmission.list_torrents(cfg["transmission"])
         torrent = next((t for t in torrents if t["id"] == torrent_id), None)
         if torrent is None:
@@ -243,8 +289,9 @@ async def save_download(
             raise RuntimeError("that download was started by another user")
         if not torrent["done"]:
             raise RuntimeError("that download has not finished yet")
-        moved = library.save_to_complete(complete, torrent["name"])
-        where = f"{len(moved)} book file{'s' if len(moved) != 1 else ''} in {complete}"
+        author = users.author_of(torrent["hash"])
+        moved, title_dir = library.save_to_library(complete, cfg["folders"]["library"], torrent["name"], author)
+        saved = _save_message(moved, title_dir)
     except Exception as exc:
         return RedirectResponse(f"/downloads?msg={quote('Failed: ' + str(exc))}&ok=0", status_code=303)
 
@@ -252,16 +299,54 @@ async def save_download(
     # Its files stay on disk (delete-local-data is off).
     try:
         await transmission.remove_torrent(cfg["transmission"], torrent_id)
-        msg, ok = f"Saved {where}", "1"
+        msg, ok = saved, "1"
     except Exception as exc:
-        msg, ok = f"Saved {where}, but could not remove it from Transmission: {exc}", "0"
+        msg, ok = f"{saved}, but could not remove it from Transmission: {exc}", "0"
+    return RedirectResponse(f"/downloads?msg={quote(msg)}&ok={ok}", status_code=303)
+
+
+async def _soulseek_entry(cfg: dict, user: dict, batch_id: str) -> dict:
+    entries = await soulseek.list_downloads(cfg["soulseek"])
+    entry = next((e for e in entries if e["id"] == batch_id), None)
+    if entry is None:
+        raise RuntimeError("that download is no longer in slskd")
+    if not _visible(user, entry):
+        raise RuntimeError("that download was started by another user")
+    return entry
+
+
+async def _save_soulseek(cfg: dict, user: dict, batch_id: str):
+    complete = cfg["folders"]["complete"]
+    try:
+        entry = await _soulseek_entry(cfg, user, batch_id)
+        if not entry["done"]:
+            raise RuntimeError("that download has not finished yet")
+        author = users.author_of(entry["id"]) or entry.get("author", "")
+        moved, title_dir = library.save_to_library(complete, cfg["folders"]["library"], entry["name"], author)
+        saved = _save_message(moved, title_dir)
+    except Exception as exc:
+        return RedirectResponse(f"/downloads?msg={quote('Failed: ' + str(exc))}&ok=0", status_code=303)
+    try:
+        await soulseek.remove_download(cfg["soulseek"], entry)
+        msg, ok = saved, "1"
+    except Exception as exc:
+        msg, ok = f"{saved}, but could not remove it from slskd: {exc}", "0"
     return RedirectResponse(f"/downloads?msg={quote(msg)}&ok={ok}", status_code=303)
 
 
 @app.post("/downloads/remove")
-async def remove_download(user: dict = Depends(require_user), torrent_id: int = Form(..., alias="id")):
+async def remove_download(user: dict = Depends(require_user), torrent_id: str = Form(..., alias="id"),
+                          source: str = Form("transmission")):
     cfg = config.load()
+    if source == "soulseek":
+        try:
+            await soulseek.remove_download(cfg["soulseek"], await _soulseek_entry(cfg, user, torrent_id))
+            msg, ok = "Removed from the list. Files already downloaded were kept.", "1"
+        except Exception as exc:
+            msg, ok = f"Failed: {exc}", "0"
+        return RedirectResponse(f"/downloads?msg={quote(msg)}&ok={ok}", status_code=303)
     try:
+        torrent_id = int(torrent_id)
         torrents = await transmission.list_torrents(cfg["transmission"])
         torrent = next((t for t in torrents if t["id"] == torrent_id), None)
         if torrent is not None and not _visible(user, torrent):
@@ -279,7 +364,7 @@ async def remove_download(user: dict = Depends(require_user), torrent_id: int = 
 async def config_page(request: Request, user: dict = Depends(require_admin), saved: str = ""):
     cfg = config.load()
     rows = cfg["indexers"] + [{"name": "", "url": ""}]  # one blank row; "+ Add" adds more
-    return _render_config(request, user, cfg["transmission"], cfg["folders"], rows, saved=saved)
+    return _render_config(request, user, cfg["transmission"], cfg["soulseek"], cfg["folders"], rows, saved=saved)
 
 
 @app.post("/config")
@@ -288,7 +373,10 @@ async def save_config(
     transmission_url: str = Form(""),
     transmission_username: str = Form(""),
     transmission_password: str = Form(""),
+    soulseek_url: str = Form(""),
+    soulseek_api_key: str = Form(""),
     complete_dir: str = Form(""),
+    library_dir: str = Form(""),
     names: list[str] = Form([]),
     urls: list[str] = Form([]),
 ):
@@ -301,7 +389,8 @@ async def save_config(
     config.save({
         "indexers": indexers,
         "transmission": _merged_transmission(current, transmission_url, transmission_username, transmission_password),
-        "folders": _folders(complete_dir),
+        "soulseek": _merged_soulseek(current, soulseek_url, soulseek_api_key),
+        "folders": _folders(complete_dir, library_dir),
     })
     return RedirectResponse("/config?saved=1", status_code=303)
 
@@ -310,22 +399,28 @@ async def save_config(
 async def test_connection(
     request: Request,
     user: dict = Depends(require_admin),
-    test_row: str = Form(...),  # "transmission" or the indexer row's position
+    test_row: str = Form(...),  # "transmission", "soulseek", or the indexer row's position
     transmission_url: str = Form(""),
     transmission_username: str = Form(""),
     transmission_password: str = Form(""),
+    soulseek_url: str = Form(""),
+    soulseek_api_key: str = Form(""),
     complete_dir: str = Form(""),
+    library_dir: str = Form(""),
     names: list[str] = Form([]),
     urls: list[str] = Form([]),
 ):
     # Tests what is on the form right now, without saving anything.
     current = config.load()
     tx = _merged_transmission(current, transmission_url, transmission_username, transmission_password)
-    folders = _folders(complete_dir)
+    slsk = _merged_soulseek(current, soulseek_url, soulseek_api_key)
+    folders = _folders(complete_dir, library_dir)
     rows = [{"name": n, "url": u} for n, u in zip(names, urls)]
     try:
         if test_row == "transmission":
             msg = await transmission.test_connection(tx)
+        elif test_row == "soulseek":
+            msg = await soulseek.test_connection(slsk)
         else:
             row = rows[int(test_row)]
             if not row["url"].strip():
@@ -336,4 +431,4 @@ async def test_connection(
         msg, ok = f"Failed: {exc}", False
     if not rows:
         rows = [{"name": "", "url": ""}]
-    return _render_config(request, user, tx, folders, rows, msg=msg, msg_ok=ok)
+    return _render_config(request, user, tx, slsk, folders, rows, msg=msg, msg_ok=ok)

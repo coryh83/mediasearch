@@ -9,20 +9,24 @@
 
 {% for t in torrents %}
 <div class="dl">
-  <div class="dl-name">{{ t.name }}</div>
+  <div class="dl-name">{{ t.name }}{% if t.source == 'soulseek' %} <span class="meta">· Soulseek</span>{% endif %}</div>
   <div class="bar"><div style="width: {{ t.pct }}%"></div></div>
   <div class="meta">
-    {% if t.done %}Finished{% else %}{{ t.status }} · {{ t.pct }}%{% if t.rate %} · {{ (t.rate / 1048576) | round(2) }} MB/s{% endif %}{% endif %}
+    {% if t.done %}Finished{% elif t.failed %}Failed. Some files did not download.{% else %}{{ t.status }} · {{ t.pct }}%{% if t.rate %} · {{ (t.rate / 1048576) | round(2) }} MB/s{% endif %}{% endif %}
   </div>
   {% if t.done %}
   <form method="post" action="/downloads/save">
     <input type="hidden" name="id" value="{{ t.id }}">
+    <input type="hidden" name="source" value="{{ t.source or 'transmission' }}">
     <div class="actions">
-      <button type="submit">Save to complete folder</button>
+      <button type="submit">Save to library</button>
     </div>
   </form>
+  {% endif %}
+  {% if t.done or t.failed %}
   <form method="post" action="/downloads/remove">
     <input type="hidden" name="id" value="{{ t.id }}">
+    <input type="hidden" name="source" value="{{ t.source or 'transmission' }}">
     <button type="submit" class="ghost">Remove from list (keep files)</button>
   </form>
   {% endif %}
