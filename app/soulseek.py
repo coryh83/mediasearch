@@ -276,4 +276,4 @@ async def test_connection(cfg: dict) -> str:
     server = (await _request(cfg, "GET", "/application", timeout=10)).json().get("server") or {}
     if not server.get("isLoggedIn"):
         return f"slskd responded, but it is not logged in to Soulseek ({server.get('state', 'unknown state')})"
-    return f"OK: slskd is logged in to Soulseek as {server.get('username', '?')}"
+    return "OK: slskd is logged in to Soulseek"
