@@ -147,19 +147,25 @@ def kind_from_categories(cats: list[int]) -> str:
     return "other"
 
 
+# Jackett's "all" feed waits for its slowest indexer, so allow it time.
+SEARCH_TIMEOUT = 90
+
+
 async def _query_one(client: httpx.AsyncClient, indexer: dict, q: str):
     try:
         resp = await client.get(indexer["url"], params={"t": "search", "q": q, "cat": BOOK_CATEGORIES})
         resp.raise_for_status()
         return parse_torznab(indexer["name"], resp.content), None
+    except httpx.TimeoutException:
+        return [], f"{indexer['name']}: no answer within {SEARCH_TIMEOUT} seconds"
     except Exception as exc:  # one bad indexer should not break the search
-        return [], f"{indexer['name']}: {exc}"
+        return [], f"{indexer['name']}: {str(exc) or type(exc).__name__}"
 
 
 async def search_all(indexers: list[dict], q: str):
     if not indexers:
         return [], ["No indexers configured. Add some on the Config page."]
-    async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+    async with httpx.AsyncClient(timeout=SEARCH_TIMEOUT, follow_redirects=True) as client:
         outcomes = await asyncio.gather(*(_query_one(client, i, q) for i in indexers))
 
     results, errors = [], []
