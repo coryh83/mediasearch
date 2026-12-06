@@ -12,7 +12,7 @@ services:
       - /media/downloads:/media/downloads   # Transmission's incomplete/ and complete/ folders
       - /media/audiobooks:/media/audiobooks
       - /media/ebooks:/media/ebooks
-      - /media/books:/media/books           # book library: Save to library moves books here
+      - /DATA/AppData/bookorbit/data/book-dock:/media/book-dock   # BookOrbit's Book Dock
     restart: unless-stopped
 
 volumes:

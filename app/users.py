@@ -146,22 +146,6 @@ def record_owner(torrent_hash: str, username: str) -> None:
     _write_private(OWNERS_PATH, json.dumps(owners, indent=2))
 
 
-AUTHORS_PATH: Path = config.DATA_DIR / "authors.json"
-
-
-def record_author(download_id: str, author: str) -> None:
-    """The author shown on the search result, kept so "Save to library" can use the right folder."""
-    if not download_id or not author:
-        return
-    authors = _read_json(AUTHORS_PATH)
-    authors[download_id.lower()] = author
-    _write_private(AUTHORS_PATH, json.dumps(authors, indent=2))
-
-
-def author_of(download_id: str) -> str:
-    return _read_json(AUTHORS_PATH).get((download_id or "").lower(), "")
-
-
 def owner_of(torrent_hash: str) -> str:
     return _read_json(OWNERS_PATH).get((torrent_hash or "").lower(), "")
 

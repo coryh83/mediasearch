@@ -14,8 +14,8 @@ def default_config() -> dict:
         "soulseek": {"url": "", "api_key": ""},
         # Folder path as seen from INSIDE this app's container (see the volume mounts in docker-compose.yml).
         # complete: where finished downloads land. slskd's downloads folder must be this same folder.
-        # library: where "Save to library" moves books, as <Author>/<Title>/.
-        "folders": {"complete": "/media/downloads/complete", "library": "/media/books"},
+        # dock: BookOrbit's Book Dock. "Send to BookOrbit" moves books there, one folder per download.
+        "folders": {"complete": "/media/downloads/complete", "dock": "/media/book-dock"},
     }
 
 

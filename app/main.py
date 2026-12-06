@@ -48,12 +48,12 @@ def _merged_transmission(current: dict, url: str, username: str, password: str) 
     }
 
 
-def _folders(complete: str, library_dir: str) -> dict:
-    return {"complete": complete.strip(), "library": library_dir.strip()}
+def _folders(complete: str, dock_dir: str) -> dict:
+    return {"complete": complete.strip(), "dock": dock_dir.strip()}
 
 
-def _save_message(moved: list, title_dir) -> str:
-    return f"Saved {len(moved)} book file{'s' if len(moved) != 1 else ''} to {title_dir}"
+def _save_message(moved: list, folder) -> str:
+    return f"Sent {len(moved)} book file{'s' if len(moved) != 1 else ''} to BookOrbit ({folder.name})"
 
 
 def _merged_soulseek(current: dict, url: str, api_key: str) -> dict:
@@ -241,17 +241,15 @@ async def torrent_details(request: Request, key: str, user: dict = Depends(requi
 
 @app.post("/download")
 async def download(user: dict = Depends(require_user), q: str = Form(""), link: str = Form(...),
-                   kind: str = Form("all"), author: str = Form("")):
+                   kind: str = Form("all")):
     try:
         if link.startswith("slsk:"):
             batch_id = await soulseek.download(config.load()["soulseek"], link[len("slsk:"):])
             users.record_owner(batch_id, user["username"])
-            users.record_author(batch_id, author.strip()[:150])
             msg = "Sent to Soulseek"
         else:
             torrent_hash = await transmission.add_torrent(config.load()["transmission"], link)
             users.record_owner(torrent_hash, user["username"])
-            users.record_author(torrent_hash, author.strip()[:150])
             msg = "Sent to Transmission"
     except Exception as exc:
         msg = f"Failed: {exc}"
@@ -292,9 +290,8 @@ async def save_download(
             raise RuntimeError("that download was started by another user")
         if not torrent["done"]:
             raise RuntimeError("that download has not finished yet")
-        author = users.author_of(torrent["hash"])
-        moved, title_dir = library.save_to_library(complete, cfg["folders"]["library"], torrent["name"], author)
-        saved = _save_message(moved, title_dir)
+        moved, folder = library.send_to_dock(complete, cfg["folders"]["dock"], torrent["name"])
+        saved = _save_message(moved, folder)
     except Exception as exc:
         return RedirectResponse(f"/downloads?msg={quote('Failed: ' + str(exc))}&ok=0", status_code=303)
 
@@ -324,9 +321,8 @@ async def _save_soulseek(cfg: dict, user: dict, batch_id: str):
         entry = await _soulseek_entry(cfg, user, batch_id)
         if not entry["done"]:
             raise RuntimeError("that download has not finished yet")
-        author = users.author_of(entry["id"]) or entry.get("author", "")
-        moved, title_dir = library.save_to_library(complete, cfg["folders"]["library"], entry["name"], author)
-        saved = _save_message(moved, title_dir)
+        moved, folder = library.send_to_dock(complete, cfg["folders"]["dock"], entry["name"])
+        saved = _save_message(moved, folder)
     except Exception as exc:
         return RedirectResponse(f"/downloads?msg={quote('Failed: ' + str(exc))}&ok=0", status_code=303)
     try:
@@ -379,7 +375,7 @@ async def save_config(
     soulseek_url: str = Form(""),
     soulseek_api_key: str = Form(""),
     complete_dir: str = Form(""),
-    library_dir: str = Form(""),
+    dock_dir: str = Form(""),
     names: list[str] = Form([]),
     urls: list[str] = Form([]),
 ):
@@ -393,7 +389,7 @@ async def save_config(
         "indexers": indexers,
         "transmission": _merged_transmission(current, transmission_url, transmission_username, transmission_password),
         "soulseek": _merged_soulseek(current, soulseek_url, soulseek_api_key),
-        "folders": _folders(complete_dir, library_dir),
+        "folders": _folders(complete_dir, dock_dir),
     })
     return RedirectResponse("/config?saved=1", status_code=303)
 
@@ -409,7 +405,7 @@ async def test_connection(
     soulseek_url: str = Form(""),
     soulseek_api_key: str = Form(""),
     complete_dir: str = Form(""),
-    library_dir: str = Form(""),
+    dock_dir: str = Form(""),
     names: list[str] = Form([]),
     urls: list[str] = Form([]),
 ):
@@ -417,7 +413,7 @@ async def test_connection(
     current = config.load()
     tx = _merged_transmission(current, transmission_url, transmission_username, transmission_password)
     slsk = _merged_soulseek(current, soulseek_url, soulseek_api_key)
-    folders = _folders(complete_dir, library_dir)
+    folders = _folders(complete_dir, dock_dir)
     rows = [{"name": n, "url": u} for n, u in zip(names, urls)]
     try:
         if test_row == "transmission":

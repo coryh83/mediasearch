@@ -35,9 +35,11 @@ Settings are stored in a Docker volume named `mediasearch-data`, which keeps the
 - The Transmission password is never shown back in the browser. Leave the field blank to keep the saved one.
 - API docs pages are disabled.
 
-## Saving to your library
+## Sending books to BookOrbit
 
-When a download finishes, **Save to library** on the Downloads page moves its book files into the book library folder (Config → Folders, default `/media/books`) as `<Author>/<Title>/`. The author is the one shown on the search result, or `Unknown Author` if there wasn't one. All parts of a multi-part audiobook go into the same title folder. Nothing is moved if a file with the same name is already there. Covers and other non-book files stay in the complete folder. The download is then removed from Transmission or slskd, so it stops seeding.
+When a download finishes, **Send to BookOrbit** on the Downloads page moves its book files into BookOrbit's Book Dock (Config → Folders, default `/media/book-dock`), one folder per download. BookOrbit then fetches metadata and files the books into your library. All parts of a multi-part audiobook stay together in that folder. The moved files get the same owner as the Book Dock folder, so BookOrbit can file them. Covers and other non-book files stay in the complete folder. The download is then removed from Transmission or slskd, so it stops seeding.
+
+Mount the Book Dock into MediaSearch: BookOrbit's `/data/book-dock` is `<BookOrbit data folder>/book-dock` on the host.
 
 ## Soulseek
 
