@@ -1,3 +1,4 @@
+import os
 import re
 import shutil
 from pathlib import Path
@@ -73,38 +74,22 @@ def _segment(text: str, fallback: str) -> str:
     return clean or fallback
 
 
-def clean_title(name: str, author: str) -> str:
-    """'Dune - Frank Herbert [M4B 64kbps] (Unabridged)' -> 'Dune'. Falls back to the name as given."""
-    text = re.sub(r"\[[^\]]*\]|\([^)]*\)|\{[^}]*\}", " ", name)
-    text = re.sub(r"\.(m4b|mp3|m4a|flac|epub|pdf|mobi|azw3?)$", "", text, flags=re.IGNORECASE)
-    text = text.replace("_", " ")
-    if " " not in text.strip() and text.count(".") >= 2:  # "The.Martian.2014" style names
-        text = text.replace(".", " ")
-    if author:
-        text = re.sub(rf"\s+by\s+{re.escape(author)}.*$", "", text, flags=re.IGNORECASE)
-        parts = [p for p in re.split(r"\s+-\s+", text) if p.strip().lower() != author.lower()]
-        text = " - ".join(parts)
-    text = re.sub(r"\s+", " ", text).strip(" -.,")
-    return text or name
+def send_to_dock(complete_dir: str, dock_dir: str, name: str) -> tuple[list[Path], Path]:
+    """Move the book file(s) of a finished download into BookOrbit's Book Dock as <dock>/<name>/.
 
-
-def save_to_library(complete_dir: str, library_dir: str, name: str, author: str = "") -> tuple[list[Path], Path]:
-    """Move the book file(s) of a finished download into <library>/<Author>/<Title>/.
-
-    Parts of a multi-part book all go into the one title folder. Nothing is moved if any file would
-    overwrite another. Covers and other non-book files are left in the complete folder.
-    Returns (moved files, title folder).
+    BookOrbit names and files the books itself. Parts of a multi-part book stay together in the
+    one folder. Covers and other non-book files are left in the complete folder. The moved files
+    get the same owner as the dock folder, so BookOrbit can move them out of the dock.
+    Returns (moved files, folder in the dock).
     """
     src = Path(complete_dir) / _safe_name(name)
     if not src.exists():
         raise FileNotFoundError(f"not found in the complete folder: {src}")
-    if not library_dir or not Path(library_dir).is_absolute():
-        raise RuntimeError("set the book library folder on the Config page (a full path such as /media/books)")
-    if not Path(library_dir).is_dir():
-        raise FileNotFoundError(f"the library folder does not exist: {library_dir}")
-
-    author = author or guess_author(name)
-    title_dir = Path(library_dir) / _segment(author, "Unknown Author") / _segment(clean_title(name, author), name)
+    if not dock_dir or not Path(dock_dir).is_absolute():
+        raise RuntimeError("set the Book Dock folder on the Config page (a full path such as /media/book-dock)")
+    dock = Path(dock_dir)
+    if not dock.is_dir():
+        raise FileNotFoundError(f"the Book Dock folder does not exist: {dock_dir}")
 
     if src.is_file():
         if src.suffix.lower() not in BOOK_EXTENSIONS:
@@ -115,26 +100,31 @@ def save_to_library(complete_dir: str, library_dir: str, name: str, author: str 
     if not files:
         raise RuntimeError("no book files found in that download")
 
-    # Repeated file names get their subfolder names in front.
+    # A new folder per download; "(2)", "(3)" if that name is already in the dock.
+    base = _segment(src.stem if src.is_file() else src.name, "download")
+    target = dock / base
+    n = 2
+    while target.exists():
+        target = dock / f"{base} ({n})"
+        n += 1
+
+    # Repeated file names get their subfolder names in front, so nothing is overwritten.
     counts: dict[str, int] = {}
     for f in files:
         counts[f.name.lower()] = counts.get(f.name.lower(), 0) + 1
-    plan, seen = [], set()
+    plan = []
     for f in files:
         new_name = f.name
         if counts[f.name.lower()] > 1:
             new_name = " - ".join(list(f.relative_to(src).parts[:-1]) + [f.name])
-        dst = title_dir / new_name
-        if dst.exists() or dst in seen:
-            raise RuntimeError(f"would overwrite: {dst}")
-        seen.add(dst)
-        plan.append((f, dst))
+        plan.append((f, target / new_name))
 
-    title_dir.mkdir(parents=True, exist_ok=True)
+    target.mkdir()
     moved = []
     for src_file, dst in plan:
         shutil.move(str(src_file), str(dst))
         moved.append(dst)
+    _match_owner(dock, [target, *moved])
 
     # Remove the download's folders if moving the books left them empty.
     if src.is_dir():
@@ -143,4 +133,14 @@ def save_to_library(complete_dir: str, library_dir: str, name: str, author: str 
                 d.rmdir()
         if not any(src.iterdir()):
             src.rmdir()
-    return moved, title_dir
+    return moved, target
+
+
+def _match_owner(folder: Path, paths: list[Path]) -> None:
+    """Give paths the owner and group of folder. Skipped where not allowed."""
+    st = folder.stat()
+    for p in paths:
+        try:
+            os.chown(p, st.st_uid, st.st_gid)
+        except (PermissionError, OSError):
+            pass
