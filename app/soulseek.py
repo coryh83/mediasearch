@@ -70,6 +70,8 @@ async def _request(cfg: dict, method: str, path: str, timeout: float = 20, **kwa
         resp = await client.request(method, url, **kwargs)
     if resp.status_code == 401:
         raise RuntimeError("slskd rejected the API key")
+    if resp.status_code == 403:
+        raise RuntimeError("the slskd API key's role is too low for this; use role: readwrite")
     resp.raise_for_status()
     return resp
 
@@ -270,7 +272,8 @@ async def test_connection(cfg: dict) -> str:
     """Ask slskd whether it is logged in to Soulseek. Read-only."""
     if not enabled(cfg):
         raise ValueError("enter the slskd URL and API key")
-    server = (await _request(cfg, "GET", "/server", timeout=10)).json()
+    # /application is open to readwrite keys; /server needs an administrator key.
+    server = (await _request(cfg, "GET", "/application", timeout=10)).json().get("server") or {}
     if not server.get("isLoggedIn"):
         return f"slskd responded, but it is not logged in to Soulseek ({server.get('state', 'unknown state')})"
     return f"OK: slskd is logged in to Soulseek as {server.get('username', '?')}"
